@@ -10,7 +10,7 @@ import '@fontsource/dm-sans/latin-600.css'
 import '@fontsource/dm-sans/latin-700.css'
 import { cloudConfigured, openGift } from './cloud'
 import { exportGift, importGift } from './archive'
-import { createGift, loadDraft, saveDraft } from './model'
+import { createGift, loadWorkspace, saveDraft, saveHomeGift } from './model'
 import type { Gift } from './model'
 import { demoGift } from './demo'
 import Editor from './Editor'
@@ -24,19 +24,20 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Puedes volver a intentarlo.'
 }
 
-function Header({ page, hasMemories, onEdit, onExample }: { page: 'example' | 'editor' | 'preview' | 'gift' | 'locked'; hasMemories: boolean; onEdit?: () => void; onExample?: () => void }) {
+function Header({ page, hasMemories, hasDraft = false, onEdit, onExample, onHome }: { page: 'example' | 'editor' | 'preview' | 'saved' | 'gift' | 'locked'; hasMemories: boolean; hasDraft?: boolean; onEdit?: () => void; onExample?: () => void; onHome?: () => void }) {
+  const editLabel = page === 'preview' ? 'Volver al editor' : hasDraft ? 'Editar regalo' : 'Preparar regalo'
   return (
     <header className="site-header">
       <div className="site-nav page-width">
-        {onExample ? <button type="button" className="wordmark" onClick={onExample}><span><Heart size={17} strokeWidth={2.1} /></span>Nuestra historia</button> : <div className="wordmark"><span><Heart size={17} strokeWidth={2.1} /></span>Nuestra historia</div>}
-        {(page === 'example' || page === 'gift' || page === 'preview') && (
+        {onHome ? <button type="button" className="wordmark" aria-label="Inicio de Nuestra historia" onClick={onHome}><span><Heart size={17} strokeWidth={2.1} /></span>Nuestra historia</button> : <div className="wordmark"><span><Heart size={17} strokeWidth={2.1} /></span>Nuestra historia</div>}
+        {page !== 'editor' && page !== 'locked' && (
           <nav className="main-nav" aria-label="Recorrido del regalo">
             <button type="button" onClick={() => scrollToPart('portada')}>Portada</button>
             {hasMemories && <button type="button" onClick={() => scrollToPart('recuerdos')}>Recuerdos</button>}
             <button type="button" onClick={() => scrollToPart('carta')}>La carta</button>
           </nav>
         )}
-        {onEdit && page !== 'editor' && <button type="button" className="button edit-button" onClick={onEdit}><Pencil size={15} /> {page === 'preview' ? 'Volver al editor' : 'Preparar regalo'}</button>}
+        {onEdit && page !== 'editor' && <button type="button" className="button edit-button" onClick={onEdit}><Pencil size={15} /> {editLabel}</button>}
         {page === 'editor' && onExample && <button type="button" className="button edit-button" onClick={onExample}><BookHeart size={17} /> Ver ejemplo</button>}
       </div>
       {page === 'preview' && <p className="preview-bar">Vista previa de tu regalo</p>}
@@ -96,32 +97,53 @@ function downloadArchive(blob: Blob) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
+type WorkspacePage = 'home' | 'editor' | 'preview' | 'example'
+type DraftSave = { gift: Gift; state: 'saved' } | { gift: Gift; state: 'error'; message: string }
+
+function startingPage(): WorkspacePage {
+  if (window.location.hash === '#editar') return 'editor'
+  if (window.location.hash === '#ejemplo') return 'example'
+  return 'home'
+}
+
 function WorkspaceApp() {
-  const [page, setPage] = useState<'example' | 'editor' | 'preview'>(() => window.location.hash === '#editar' ? 'editor' : 'example')
+  const [page, setPage] = useState(startingPage)
   const [gift, setGift] = useState<Gift | null>(null)
+  const [homeGift, setHomeGift] = useState<Gift | null>(null)
   const [loading, setLoading] = useState(true)
+  const [draftSave, setDraftSave] = useState<DraftSave | null>(null)
+  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [sharing, setSharing] = useState(false)
 
   useEffect(() => {
     let active = true
-    loadDraft().then(draft => { if (active) setGift(draft) })
-      .catch(error => { if (active) setStatus(errorMessage(error)) })
+    loadWorkspace().then(({ draft, homeGift: savedHome }) => {
+      if (!active) return
+      setGift(draft)
+      setHomeGift(savedHome)
+      if (draft) setDraftSave({ gift: draft, state: 'saved' })
+    })
+      .catch(error => { if (active) setLoadError(errorMessage(error)) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
 
   useEffect(() => {
-    if (!gift || loading) return
+    if (!gift || loading || draftSave?.gift === gift) return
     let current = true
-    saveDraft(gift).catch(error => { if (current) setStatus(errorMessage(error)) })
+    saveDraft(gift)
+      .then(() => { if (current) setDraftSave({ gift, state: 'saved' }) })
+      .catch(error => { if (current) setDraftSave({ gift, state: 'error', message: errorMessage(error) }) })
     return () => { current = false }
-  }, [gift, loading])
+  }, [gift, loading, draftSave])
 
-  function changePage(next: typeof page) {
+  function changePage(next: WorkspacePage) {
     setPage(next)
-    window.history.replaceState(window.history.state, '', next === 'editor' ? '#editar' : window.location.pathname)
+    const url = new URL(window.location.href)
+    url.hash = next === 'editor' ? 'editar' : next === 'example' ? 'ejemplo' : ''
+    window.history.replaceState(window.history.state, '', url)
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
@@ -150,17 +172,50 @@ function WorkspaceApp() {
     finally { setBusy(false) }
   }
 
-  const readGift = page === 'preview' && gift ? gift : demoGift
+  async function handleHomeChange(nextGift: Gift | null) {
+    setBusy(true)
+    setStatus('')
+    try {
+      await saveHomeGift(nextGift)
+      setHomeGift(nextGift)
+      changePage('home')
+    } catch (error) { setStatus(errorMessage(error)) }
+    finally { setBusy(false) }
+  }
+
+  const visibleGift = page === 'preview' ? gift : page === 'home' ? homeGift : null
+  const readGift = visibleGift ?? demoGift
+  const saveResult = draftSave?.gift === gift ? draftSave : null
+  const headerPage = page === 'home' ? (loading ? 'locked' : homeGift ? 'saved' : 'example') : page
   const returnToEdit = () => changePage('editor')
   return <>
     <a className="skip-link" href="#contenido">Ir al contenido</a>
-    <Header page={page} hasMemories={readGift.memories.length > 0} onExample={() => changePage('example')} onEdit={returnToEdit} />
-    {page === 'editor'
-      ? loading ? <main id="contenido" className="page-width editor-page"><p role="status" className="loading-message">Cargando el borrador…</p></main> : <Editor
+    <Header
+      page={headerPage}
+      hasMemories={readGift.memories.length > 0}
+      hasDraft={Boolean(gift)}
+      onHome={() => changePage('home')}
+      onExample={() => changePage('example')}
+      onEdit={headerPage === 'locked' ? undefined : returnToEdit}
+    />
+    {loading && page !== 'example' ? (
+      <main id="contenido" className="page-width editor-page"><p role="status" className="loading-message">Cargando el regalo…</p></main>
+    ) : page === 'editor' ? (
+      <Editor
         gift={gift ?? demoGift} setGift={updateGift} onPreview={() => changePage('preview')}
         onExport={handleExport} onImport={handleImport} onPublish={() => setSharing(true)}
-        status={status} busy={busy} demo={!gift} onStart={() => { setGift(createGift()); setStatus('El borrador se guarda en este dispositivo.') }}
-      /> : <Reader key={page} gift={readGift} example={page === 'example'} onEdit={page === 'preview' ? returnToEdit : undefined} />}
+        homeShowsGift={Boolean(homeGift)} onApplyHome={() => { if (gift) void handleHomeChange(gift) }}
+        onRestoreHome={() => { void handleHomeChange(null) }}
+        saveState={gift ? saveResult?.state ?? 'saving' : undefined}
+        status={status || (saveResult?.state === 'error' ? saveResult.message : gift ? '' : loadError)}
+        busy={busy} demo={!gift} onStart={() => { setGift(createGift()); setStatus('') }}
+      />
+    ) : (
+      <>
+        {page === 'home' && !gift && loadError && <p className="page-width loading-message" role="alert">{loadError}</p>}
+        <Reader key={page} gift={readGift} example={!visibleGift} onEdit={page === 'preview' ? returnToEdit : undefined} />
+      </>
+    )}
     <Footer />
     {sharing && gift && <ShareDialog gift={gift} onClose={() => setSharing(false)} />}
   </>

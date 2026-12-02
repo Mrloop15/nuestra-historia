@@ -27,6 +27,7 @@ export type Gift = {
 const databaseName = 'nuestra-historia'
 const draftsStore = 'drafts'
 const currentDraft = 'current'
+const homeSnapshot = 'home'
 const maxUploadSize = 40 * 1024 * 1024
 const maxPhotoEdge = 1600
 const photoTypes = new Set([
@@ -84,14 +85,16 @@ function openDatabase(): Promise<IDBDatabase> {
   return databasePromise
 }
 
-export async function loadDraft(): Promise<Gift | null> {
+export async function loadWorkspace(): Promise<{ draft: Gift | null; homeGift: Gift | null }> {
   const database = await openDatabase()
 
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(draftsStore, 'readonly')
-    const request = transaction.objectStore(draftsStore).get(currentDraft)
-    transaction.oncomplete = () => resolve(request.result ?? null)
-    transaction.onabort = () => reject(new Error('No se pudo abrir el borrador de este dispositivo.'))
+    const store = transaction.objectStore(draftsStore)
+    const draft = store.get(currentDraft)
+    const homeGift = store.get(homeSnapshot)
+    transaction.oncomplete = () => resolve({ draft: draft.result ?? null, homeGift: homeGift.result ?? null })
+    transaction.onabort = () => reject(new Error('No se pudo abrir el regalo guardado en este dispositivo.'))
   })
 }
 
@@ -103,6 +106,17 @@ export async function saveDraft(gift: Gift): Promise<void> {
     transaction.objectStore(draftsStore).put(gift, currentDraft)
     transaction.oncomplete = () => resolve()
     transaction.onabort = () => reject(new Error('No se pudo guardar el borrador. Revisa el espacio del dispositivo.'))
+  })
+}
+
+export async function saveHomeGift(gift: Gift | null): Promise<void> {
+  const database = await openDatabase()
+
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(draftsStore, 'readwrite')
+    transaction.objectStore(draftsStore).put(gift, homeSnapshot)
+    transaction.oncomplete = () => resolve()
+    transaction.onabort = () => reject(new Error('No se pudo actualizar la página de inicio. Revisa el espacio del dispositivo.'))
   })
 }
 

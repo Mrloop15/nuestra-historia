@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import {
-  ArrowDown, ArrowUp, Check, Download, Eye, Heart, ImagePlus, Images,
+  ArrowDown, ArrowUp, BookHeart, Check, CircleAlert, Download, Eye, Heart, House, ImagePlus, Images,
   Link2, Mail, Plus, Trash2, Upload, X,
 } from 'lucide-react'
 import { maxContentBytes, maxManifestBytes, maxMemoryCount, maxPhotoCount } from './archive'
 import { makeId, preparePhoto } from './model'
 import type { Gift, Memory, Photo } from './model'
+import DatePicker from './DatePicker'
 import './editor.css'
 
 type EditorProps = {
@@ -17,6 +18,10 @@ type EditorProps = {
   onImport: (archive: File) => void
   onPublish: () => void
   status: string
+  saveState?: 'saving' | 'saved' | 'error'
+  homeShowsGift: boolean
+  onApplyHome: () => void
+  onRestoreHome: () => void
   busy: boolean
   demo: boolean
   onStart: () => void
@@ -114,7 +119,8 @@ function PhotoField({ label, photos, selected, onPick, onOpenLibrary }: {
 }
 
 export default function Editor({
-  gift, setGift, onPreview, onExport, onImport, onPublish, status, busy, demo, onStart,
+  gift, setGift, onPreview, onExport, onImport, onPublish, status, saveState, busy, demo, onStart,
+  homeShowsGift, onApplyHome, onRestoreHome,
 }: EditorProps) {
   const [section, setSection] = useState<Section>('cover')
   const [memoryId, setMemoryId] = useState<string>()
@@ -217,9 +223,18 @@ export default function Editor({
           <h1 id="editor-title">Prepara tu regalo</h1>
           <p>Elige una foto de ustedes, reúne sus recuerdos y escribe unas palabras para el final.</p>
         </div>
-        <button type="button" className="editor-button editor-button--outline" onClick={onPreview} disabled={waiting}>
-          <Eye size={18} aria-hidden="true" /> Vista previa
-        </button>
+        <div className="editor-intro-actions">
+          <button type="button" className="editor-button editor-button--outline" onClick={onPreview} disabled={waiting}>
+            <Eye size={18} aria-hidden="true" /> Vista previa
+          </button>
+          {!demo && saveState && (
+            <p className="editor-save-status" data-state={saveState} role="status" aria-live="polite">
+              {saveState === 'saved' && <><Check size={15} aria-hidden="true" /> Guardado en este dispositivo</>}
+              {saveState === 'saving' && 'Guardando cambios…'}
+              {saveState === 'error' && <><CircleAlert size={15} aria-hidden="true" /> No se pudo guardar el borrador</>}
+            </p>
+          )}
+        </div>
       </section>
 
       {demo && (
@@ -338,10 +353,7 @@ export default function Editor({
                         Título
                         <input value={memory.title} maxLength={100} placeholder="Nuestra primera salida" onChange={(event) => setMemoryField(memory.id, 'title', event.target.value)} />
                       </label>
-                      <label>
-                        Fecha (opcional)
-                        <input type="date" value={memory.date} min="1900-01-01" max="9999-12-31" onChange={(event) => setMemoryField(memory.id, 'date', event.target.value)} />
-                      </label>
+                      <DatePicker key={memory.id} value={memory.date} onChange={date => setMemoryField(memory.id, 'date', date)} />
                       <label>
                         Lo que quieres contar
                         <textarea value={memory.description} maxLength={1000} rows={4} placeholder="Lo que más recuerdo de ese día…" onChange={(event) => setMemoryField(memory.id, 'description', event.target.value)} />
@@ -468,6 +480,25 @@ export default function Editor({
           </div>
         )}
       </fieldset>
+
+      <section className="editor-home-settings" aria-labelledby="editor-home-title">
+        <div className="editor-home-copy">
+          <h2 id="editor-home-title">Página de inicio</h2>
+          <p>{homeShowsGift
+            ? 'El inicio muestra la última versión que elegiste. Puedes actualizarla o volver al álbum de ejemplo.'
+            : 'El inicio muestra el álbum de ejemplo. Cuando tu borrador esté listo, puedes mostrarlo en su lugar.'}</p>
+        </div>
+        <div className="editor-home-actions">
+          <button type="button" className="editor-button editor-button--primary" onClick={onApplyHome} disabled={waiting || demo}>
+            <House size={17} aria-hidden="true" /> {homeShowsGift ? 'Actualizar el inicio' : 'Mostrar mi regalo en el inicio'}
+          </button>
+          {homeShowsGift && (
+            <button type="button" className="editor-button editor-button--outline" onClick={onRestoreHome} disabled={waiting}>
+              <BookHeart size={17} aria-hidden="true" /> Volver al ejemplo
+            </button>
+          )}
+        </div>
+      </section>
 
       <div className="editor-tools">
         <div className="editor-status" role="status" aria-live="polite">{status}</div>
